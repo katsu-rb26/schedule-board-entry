@@ -3394,7 +3394,14 @@
     else renderGantt();
   }
 
+  // 今日のある月か（今日は画面で使っている TODAY_STR＝日本時間）。月表示に切り替えたとき・月を前後に送ったとき、
+  // 今日のある月なら今日を出し、ほかの月はこれまでどおり（切り替え時はその月の1日、月送りは「日」を保って）にする
+  function isTodayMonth_(monthKey) {
+    return !!TODAY_STR && monthKey === TODAY_STR.slice(0, 7);
+  }
+
   function switchView(mode) {
+    const enteringMonth = mode === 'month' && state.viewMode !== 'month';
     state.viewMode = mode;
     updatePeriodTitle_(); // 日表示/月表示で期間タイトルの書式が変わるため、切替直後に即反映する
     document.getElementById('dayViewTab').classList.toggle('active', mode === 'day');
@@ -3412,6 +3419,8 @@
     headerCollapseLocked_ = false;
     if (headerLockTimer_) { clearTimeout(headerLockTimer_); headerLockTimer_ = null; }
     if (mode === 'month' || mode === 'summary') loadMonthSchedules();
+    // 日表示などから月表示に切り替えたとき、見ている月が今日のある月なら、今日を選んで今日の位置を出す
+    if (enteringMonth && isTodayMonth_(state.month)) changeSelectedDate_(TODAY_STR);
   }
 
   function jumpToDayView(dateStr) {
@@ -4413,6 +4422,7 @@
     const parts = state.month.split('-').map(Number);
     const d = new Date(parts[0], parts[1] - 1 + delta, 1);
     const targetMonthKey = d.getFullYear() + '-' + pad2(d.getMonth() + 1);
+    if (isTodayMonth_(targetMonthKey)) { changeSelectedDate_(TODAY_STR); return; } // 今日のある月に戻ったときは、今日を出す
     const currentDay = parseYmd(state.date).getDate();
     const newDay = Math.min(currentDay, getDaysInMonth_(targetMonthKey));
     changeSelectedDate_(targetMonthKey + '-' + pad2(newDay));
