@@ -3311,7 +3311,7 @@
     document.getElementById('saveBtn').addEventListener('click', saveScheduleForm);
     document.getElementById('deleteBtn').addEventListener('click', deleteScheduleForm);
     document.getElementById('fAllDay').addEventListener('change', function () {
-      document.getElementById('timeFields').style.display = this.checked ? 'none' : '';
+      setTimeFieldsHidden_(this.checked);
     });
     document.getElementById('fEmployee').addEventListener('change', updateCalendarSyncVisibility);
     document.getElementById('multiEmployeeList').addEventListener('change', updateCalendarSyncVisibility);
@@ -5206,6 +5206,10 @@
       chip.addEventListener('click', function () { openScheduleModal(s); });
       allDayCell.appendChild(chip);
     });
+    allDayCell.addEventListener('click', function (e) {
+      if (e.target !== allDayCell) return; // 予定バー（とその中身）のクリックは個別ハンドラに任せる
+      openScheduleModal(null, { employeeName: name, date: dateStr, allDay: true });
+    });
     row.appendChild(allDayCell);
 
     // グリッド線は.empTimeTrack内ではなく.empRow直下に、行の実際の高さいっぱいに配置する。
@@ -6086,6 +6090,11 @@
     document.getElementById('miniCalCount').textContent = multiSelectedDates.size + '日選択中';
   }
 
+  // 終日のON/OFFに合わせて、時刻欄を隠す・出す
+  function setTimeFieldsHidden_(hidden) {
+    document.getElementById('timeFields').style.display = hidden ? 'none' : '';
+  }
+
   function openScheduleModal(schedule, prefill) {
     state.editingId = schedule ? schedule.id : null;
     document.getElementById('scheduleModalTitle').textContent = schedule ? '予定を編集' : '予定を追加';
@@ -6103,8 +6112,10 @@
     document.getElementById('fEmployee').value = schedule ? schedule.employeeName : (prefill && prefill.employeeName) || orderedEmployees_()[0].name;
     document.getElementById('fDate').value = schedule ? schedule.date : (prefill && prefill.date) || state.date;
     multiCalMonth = (schedule ? schedule.date : (prefill && prefill.date) || state.date).slice(0, 7);
-    document.getElementById('fAllDay').checked = schedule ? schedule.allDay : false;
-    document.getElementById('timeFields').style.display = (schedule && schedule.allDay) ? 'none' : '';
+    // 終日欄の空きから開いたとき（新規で allDay 指定あり）は、終日ONで始める
+    const startAllDay = schedule ? !!schedule.allDay : !!(prefill && prefill.allDay);
+    document.getElementById('fAllDay').checked = startAllDay;
+    setTimeFieldsHidden_(startAllDay);
     setTimeSelects('fStartHour', 'fStartMinute', schedule ? schedule.startTime : (prefill && prefill.startTime) || '09:00');
     setTimeSelects('fEndHour', 'fEndMinute', schedule ? schedule.endTime : (prefill && prefill.endTime) || '10:00');
     document.getElementById('fContent').value = schedule ? schedule.content : '';
