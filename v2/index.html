@@ -1001,6 +1001,54 @@
       font-size: 11.5px; color: var(--text-secondary);
     }
     .miniCalFooter button { padding: 2px 8px; font-size: 11px; }
+
+    /* 出退勤の「他の日にも」吹き出し：画面に固定した別の要素（行の高さは伸ばさない。行が作り直されても消えないように行の中に入れない） */
+    .attBubble { position: fixed; z-index: 90; }
+    .attBubble[hidden] { display: none; }
+    .attBubble button {
+      min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+    }
+    .attBubble button:hover { background: var(--accent-text); }
+    .attBubble::before {
+      content: ''; position: absolute; top: -5px; left: 18px; width: 10px; height: 10px;
+      background: var(--accent); transform: rotate(45deg);
+    }
+    .attBubble.above::before { top: auto; bottom: -5px; }
+
+    /* 出退勤のまとめ入力の窓（予定の複数日登録の見た目に合わせる。色は既存の変数のみ） */
+    .bulkAttBox { width: 380px; }
+    .bulkWho { font-size: 14px; font-weight: 700; color: var(--text-primary); margin: -6px 0 12px; }
+    .bulkWho small { font-weight: 600; font-size: 11.5px; color: var(--text-secondary); margin-right: 6px; }
+    .bulkModeRow { display: flex; gap: 6px; margin-bottom: 10px; }
+    .bulkModeRow button { flex: 1 1 0; min-height: 44px; font-size: 13px; }
+    .bulkModeRow button.isOn { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+    .bulkOffNote { font-size: 12px; color: var(--text-secondary); margin: 0 0 12px; }
+    .bulkOffNote[hidden], .bulkTimes[hidden] { display: none; }
+    .bulkTimes { margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .bulkAttBox .attendanceRow { gap: 4px; font-size: 13px; }
+    .bulkAttBox .attendanceRow .aLabel { width: 20px; font-size: 13px; }
+    .bulkAttBox .attendanceRow select { height: 44px; font-size: 16px; flex: 0 1 90px; }
+    .bulkAttBox .miniCalDay { min-height: 44px; min-width: 44px; padding: 0; position: relative; }
+    .bulkAttBox .miniCalDay.isRed { color: var(--holiday-num); }
+    .bulkAttBox .miniCalDay.selected.isRed { color: var(--on-accent); }
+    .bulkAttBox .miniCalDay.hasAtt::after {
+      content: '●'; position: absolute; left: 0; right: 0; bottom: 2px; font-size: 7px; line-height: 1; color: var(--accent);
+    }
+    .bulkAttBox .miniCalDay.selected.hasAtt::after { color: var(--on-accent); }
+    .bulkAttBox .miniCalHeader button, .bulkAttBox .miniCalFooter button { min-height: 44px; min-width: 44px; font-size: 13px; }
+    .bulkAttBox .miniCalGrid.isLoading { opacity: 0.45; pointer-events: none; }
+    .bulkCalLegend { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .bulkCalMsg { font-size: 12px; color: var(--danger); margin-top: 6px; }
+    .bulkCalMsg[hidden] { display: none; }
+    .bulkPolicy { margin: 12px 0 8px; display: flex; flex-direction: column; gap: 2px; }
+    .bulkPolicy label { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+    .bulkPolicy input { width: 20px; height: 20px; margin: 0; }
+    .bulkConfirm { font-size: 12.5px; color: var(--text-primary); background: var(--accent-light); border-radius: 8px; padding: 8px 10px; margin-bottom: 4px; }
+    .bulkAttBox .modalActions .right { margin-left: auto; }
+    .bulkAttBox .modalActions button { min-height: 44px; min-width: 44px; padding: 0 16px; }
+    .bulkAttBox .modalActions button:disabled { opacity: 0.45; cursor: default; }
     .modalActions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; }
     .modalActions .right { display: flex; gap: 8px; }
     .errorText { color: var(--danger); font-size: 12px; margin-top: 6px; }
@@ -1578,6 +1626,50 @@
     </div>
   </div>
 
+  <!-- 出退勤の「他の日にも」吹き出し（画面に固定。中身と位置はJSで決める） -->
+  <div class="attBubble" id="attBubble" hidden><button type="button" id="attBubbleBtn">他の日にも</button></div>
+
+  <!-- 出退勤のまとめ入力 -->
+  <div class="modalOverlay" id="bulkAttOverlay" role="dialog" aria-modal="true" aria-labelledby="bulkAttTitle" hidden>
+    <div class="modalBox bulkAttBox">
+      <button type="button" class="modalCloseX" id="bulkAttCloseX" aria-label="閉じる">×</button>
+      <h3 id="bulkAttTitle">他の日にも入れる</h3>
+      <div class="bulkWho"><small>入れる人</small><span id="bulkAttWho"></span></div>
+      <div class="bulkModeRow" role="group" aria-label="入れる内容">
+        <button type="button" id="bulkModeTime" aria-pressed="true">時刻を入れる</button>
+        <button type="button" id="bulkModeOff" aria-pressed="false">休みにする</button>
+      </div>
+      <div class="bulkTimes" id="bulkAttTimes"></div>
+      <p class="bulkOffNote" id="bulkAttOffNote" hidden>休にすると、入っている時刻は消えます</p>
+      <div class="formRow">
+        <label>日にち（いくつでも）</label>
+        <div class="miniCal">
+          <div class="miniCalHeader">
+            <button type="button" id="bulkCalPrevBtn" aria-label="前の月">◀</button>
+            <span id="bulkCalLabel"></span>
+            <button type="button" id="bulkCalNextBtn" aria-label="次の月">▶</button>
+          </div>
+          <div class="miniCalGrid" id="bulkCalGrid"></div>
+          <div class="bulkCalLegend">● はもう入っている日、赤は日曜・祝日</div>
+          <div class="bulkCalMsg" id="bulkCalMsg" role="status" hidden></div>
+          <div class="miniCalFooter">
+            <span id="bulkCalCount">0日選択中</span>
+            <button type="button" id="bulkCalClearBtn">選択をクリア</button>
+          </div>
+        </div>
+      </div>
+      <div class="bulkPolicy" role="radiogroup" aria-label="すでに入っている日">
+        <label><input type="radio" name="bulkPolicy" id="bulkPolicySkip" value="skip" checked>すでに入っている日は飛ばす（おすすめ）</label>
+        <label><input type="radio" name="bulkPolicy" id="bulkPolicyOverwrite" value="overwrite">すでに入っている日は上書きする</label>
+      </div>
+      <div class="bulkConfirm" id="bulkAttConfirm" role="status"></div>
+      <div class="modalActions">
+        <button type="button" id="bulkAttCancelBtn">キャンセル</button>
+        <div class="right"><button type="button" class="primary" id="bulkAttSaveBtn" disabled>0日分を入れる</button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- マスタ管理モーダル -->
   <!-- 使い方（☰メニューの「使い方」）。項目を押すと、その項目だけ開く -->
   <div class="modalOverlay helpOverlay" id="helpOverlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
@@ -1817,7 +1909,7 @@
   const SYNC_KINDS_ = ['schedule', 'attendance', 'master'];
   const SYNC_WRITE_FNS_ = {
     upsertSchedule: 'schedule', upsertSchedules: 'schedule', deleteSchedule: 'schedule', restoreSchedule: 'schedule',
-    saveAttendance: 'attendance', updateEmployeeNote: 'master', saveMasterListData: 'master',
+    saveAttendance: 'attendance', saveAttendances: 'attendance', updateEmployeeNote: 'master', saveMasterListData: 'master',
     updateDayNote: 'schedule' // 日ごとのメモ。サーバーは schedule の版番号を +1 する（予定と同じ取り直しに載る）
     // processCalendarQueue は入れない：書き換えるのはI列（カレンダーのイベントID）だけで、サーバーは版番号を上げない。保存中の表示にも入れない
   };
@@ -1913,7 +2005,7 @@
     'getCalendarLinkStatus', 'startCalendarLink', 'unlinkCalendar',
     'getMyOrder', 'saveMyMemberOrder', 'saveMyGroupOrder', 'getDataVersion',
     'listNotices', 'saveNotice', 'deleteNotice', 'confirmNotice',
-    'updateDayNote', 'getDayNotesForMonth', 'processCalendarQueue', 'getHolidaysForYear'
+    'updateDayNote', 'getDayNotesForMonth', 'processCalendarQueue', 'getHolidaysForYear', 'saveAttendances'
   ];
 
   // ==== 保存の表示（画面中央のカード） ====
@@ -1928,7 +2020,8 @@
   ]);
   // 予定の保存・削除は、画面中央のカードを出さない（右上の帯・失敗の帯が担う。「予定の保存の順番待ち」の節）。
   // カードを出す保存の数（visibleWrites）で、カードの出し入れを決める。予定の保存が通信中でも、他の保存の表示は変わらない
-  const SAVE_UI_HIDDEN_FNS_ = ['upsertSchedule', 'upsertSchedules', 'deleteSchedule'];
+  const SAVE_UI_HIDDEN_FNS_ = ['upsertSchedule', 'upsertSchedules', 'deleteSchedule',
+    'saveAttendances']; // 出退勤のまとめ入力は、窓の中のボタンの表示と、終わったあとの知らせ（トースト）で伝える
   const saveUi_ = { delayTimer: null, hideTimer: null, failure: null, visibleWrites: 0 };
 
   function saveUiRender_(kind, err) {
@@ -5273,12 +5366,24 @@
       updateTimeRowsVisibility();
       row.classList.toggle('dayOff', offCheckbox.checked);
       offRow.classList.toggle('isOn', offCheckbox.checked);
+      if (offCheckbox.checked) attBubbleHideFor_(cell);
       save();
     });
     inRow.hourSelect.addEventListener('change', save);
     inRow.minuteSelect.addEventListener('change', save);
     outRow.hourSelect.addEventListener('change', save);
     outRow.minuteSelect.addEventListener('change', save);
+
+    // 「他の日にも」吹き出し：時刻のプルダウンを触って選び終えたら（値が同じでも、閉じたら）出す。保存の動きには手を入れない
+    const bubbleInfo = {
+      cell: cell, name: name, dateStr: dateStr, offCheckbox: offCheckbox,
+      getTimes: function () { return { checkIn: inRow.getValue(), checkOut: outRow.getValue() }; }
+    };
+    [inRow.hourSelect, inRow.minuteSelect, outRow.hourSelect, outRow.minuteSelect].forEach(function (sel) {
+      sel.addEventListener('focus', function () { attBubblePause_(cell); });
+      sel.addEventListener('change', function () { attBubbleTouch_(bubbleInfo); });
+      sel.addEventListener('blur', function () { attBubbleTouch_(bubbleInfo); });
+    });
 
     return cell;
   }
@@ -5315,6 +5420,326 @@
     if (idx !== -1) arr[idx] = record;
     else arr.push(record);
   }
+
+  // ==== 出退勤の「他の日にも」吹き出し ====
+  // 時刻のプルダウンを選び終えてから4秒、時刻の下に重ねて出す。触るたびに4秒をやり直し、ボタンに触れている間・フォーカスがある間は消さない。
+  // 行は再描画で作り直されることがあるので、吹き出しは行の中に入れず、画面に固定した別の要素にする（元の行が消えたら一緒に消す）。
+  // 出さない：「休」がONの行／member 以外のユーザー。別の窓（使い方など）が開いたときも消す。
+  const attBubble_ = { info: null, timer: null, watch: null, hold: false };
+
+  function attBubbleMs_() {
+    return typeof window.__SB_TEST_BUBBLE_MS__ === 'number' ? window.__SB_TEST_BUBBLE_MS__ : 4000;
+  }
+
+  function attBubbleArm_() {
+    clearTimeout(attBubble_.timer);
+    attBubble_.timer = setTimeout(function () {
+      if (attBubble_.hold) return; // ボタンに触れている／フォーカスがある間は消さない（離れたらやり直す）
+      attBubbleHide_();
+    }, attBubbleMs_());
+  }
+
+  function attBubbleTouch_(info) {
+    if (CURRENT_ROLE !== 'member') return;
+    if (info.offCheckbox.checked || !info.cell.isConnected) { attBubbleHideFor_(info.cell); return; }
+    attBubble_.info = info;
+    attBubble_.hold = false;
+    const el = document.getElementById('attBubble');
+    el.hidden = false;
+    attBubblePlace_();
+    attBubbleArm_();
+    if (!attBubble_.watch) attBubble_.watch = setInterval(attBubbleWatch_, 200);
+  }
+
+  // プルダウンを開いている間は消えないように、タイマーを止める（選び終えるか閉じたら、touchで4秒をやり直す）
+  function attBubblePause_(cell) {
+    if (attBubble_.info && attBubble_.info.cell === cell) clearTimeout(attBubble_.timer);
+  }
+
+  function attBubbleHide_() {
+    clearTimeout(attBubble_.timer);
+    clearInterval(attBubble_.watch);
+    attBubble_.timer = null; attBubble_.watch = null; attBubble_.info = null; attBubble_.hold = false;
+    document.getElementById('attBubble').hidden = true;
+  }
+
+  function attBubbleHideFor_(cell) {
+    if (attBubble_.info && attBubble_.info.cell === cell) attBubbleHide_();
+  }
+
+  // 元の行が消えた・休がONになった・別の窓が開いた・表示位置が画面の外になった、のどれかで消す
+  function attBubbleWatch_() {
+    const info = attBubble_.info;
+    if (!info || !info.cell.isConnected || info.offCheckbox.checked || CURRENT_ROLE !== 'member' ||
+        document.querySelector('.modalOverlay:not([hidden])')) { attBubbleHide_(); return; }
+    attBubblePlace_();
+  }
+
+  function attBubblePlace_() {
+    const info = attBubble_.info;
+    const el = document.getElementById('attBubble');
+    if (!info) return;
+    const r = info.cell.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) { attBubbleHide_(); return; }
+    const h = el.offsetHeight || 44;
+    const w = el.offsetWidth || 110;
+    const below = r.bottom + 6 + h <= window.innerHeight - 8;
+    el.classList.toggle('above', !below);
+    el.style.top = Math.max(8, below ? r.bottom + 6 : r.top - h - 6) + 'px';
+    el.style.left = Math.max(8, Math.min(r.left + 6, window.innerWidth - w - 8)) + 'px';
+  }
+
+  (function attBubbleInit_() {
+    const el = document.getElementById('attBubble');
+    el.addEventListener('mouseenter', function () { attBubble_.hold = true; clearTimeout(attBubble_.timer); });
+    el.addEventListener('mouseleave', function () { attBubble_.hold = false; if (attBubble_.info) attBubbleArm_(); });
+    el.addEventListener('focusin', function () { attBubble_.hold = true; clearTimeout(attBubble_.timer); });
+    el.addEventListener('focusout', function () { attBubble_.hold = false; if (attBubble_.info) attBubbleArm_(); });
+    window.addEventListener('resize', attBubblePlace_);
+    window.addEventListener('scroll', attBubblePlace_, true);
+    document.getElementById('attBubbleBtn').addEventListener('click', function () {
+      const info = attBubble_.info;
+      if (!info) return;
+      const times = info.getTimes();
+      attBubbleHide_();
+      bulkAttOpen_(info.name, info.dateStr, times);
+    });
+  })();
+
+  // ==== 出退勤のまとめ入力の窓 ====
+  // 吹き出しを押した行のメンバー1人分だけを、選んだ日にまとめて入れる。ミニカレンダーは予定の複数日登録のものとは別の状態
+  // （bulkAtt_.dates / calMonth）。「すでに入っている日」の●と数は monthCache を見た目安で、本当に飛ばす日はサーバーが決める。
+  const BULK_ATT_MAX_DAYS = 100;
+  const BULK_ATT_WEEKDAYS_ = ['日', '月', '火', '水', '木', '金', '土'];
+  const bulkAtt_ = { open: false, name: '', mode: 'time', dates: new Set(), calMonth: '', loading: false, saving: false, inRow: null, outRow: null };
+
+  function bulkAttOpen_(name, dateStr, times) {
+    bulkAtt_.open = true;
+    bulkAtt_.name = name;
+    bulkAtt_.mode = 'time';
+    bulkAtt_.dates = new Set();
+    bulkAtt_.calMonth = dateStr.slice(0, 7);
+    bulkAtt_.saving = false;
+    document.getElementById('bulkAttWho').textContent = name;
+    const wrap = document.getElementById('bulkAttTimes');
+    wrap.innerHTML = '';
+    bulkAtt_.inRow = buildAttendanceTimeRow_('出', times.checkIn);
+    bulkAtt_.outRow = buildAttendanceTimeRow_('退', times.checkOut);
+    wrap.appendChild(bulkAtt_.inRow.row);
+    wrap.appendChild(bulkAtt_.outRow.row);
+    document.getElementById('bulkPolicySkip').checked = true;
+    document.getElementById('bulkCalMsg').hidden = true;
+    bulkAttApplyMode_();
+    document.getElementById('bulkAttOverlay').hidden = false;
+    bulkAttRenderCal_();
+    document.getElementById('bulkAttCloseX').focus();
+  }
+
+  function bulkAttClose_() {
+    if (bulkAtt_.saving) return; // 保存中は閉じない（二重送信・結果の取りこぼしを防ぐ）
+    bulkAtt_.open = false;
+    document.getElementById('bulkAttOverlay').hidden = true;
+  }
+
+  function bulkAttApplyMode_() {
+    const off = bulkAtt_.mode === 'off';
+    document.getElementById('bulkModeTime').classList.toggle('isOn', !off);
+    document.getElementById('bulkModeTime').setAttribute('aria-pressed', String(!off));
+    document.getElementById('bulkModeOff').classList.toggle('isOn', off);
+    document.getElementById('bulkModeOff').setAttribute('aria-pressed', String(off));
+    document.getElementById('bulkAttTimes').hidden = off;
+    document.getElementById('bulkAttOffNote').hidden = !off;
+  }
+
+  function bulkAttPolicy_() {
+    return document.getElementById('bulkPolicyOverwrite').checked ? 'overwrite' : 'skip';
+  }
+
+  // すでに入っている日（目安）：「休」か、出勤または退勤の時刻がある日
+  function bulkAttHasRecord_(dateStr) {
+    const entry = monthCache.get(dateStr.slice(0, 7));
+    if (!entry) return false;
+    return entry.attendance.some(function (a) {
+      return a.date === dateStr && a.employeeName === bulkAtt_.name && (a.dayOff === true || !!a.checkIn || !!a.checkOut);
+    });
+  }
+
+  function bulkAttShiftMonth_(delta) {
+    bulkAtt_.calMonth = shiftMonthKey_(bulkAtt_.calMonth, delta);
+    bulkAttRenderCal_();
+  }
+
+  // 表示する前に、その月を読み込む（読み込み中は表示がわかるようにする）。読み込めなかったときは●なしで表示する
+  function bulkAttRenderCal_() {
+    const mk = bulkAtt_.calMonth;
+    const y = Number(mk.slice(0, 4));
+    holidayEnsureYear_(y);
+    bulkAtt_.loading = !monthCache.has(mk); // 読み込み済みなら、ensureMonthData_ がすぐ描く
+    if (bulkAtt_.loading) bulkAttDrawCal_();
+    ensureMonthData_(mk, function () {
+      if (bulkAtt_.open && bulkAtt_.calMonth === mk) { bulkAtt_.loading = false; bulkAttDrawCal_(); }
+    }, function () {
+      if (bulkAtt_.open && bulkAtt_.calMonth === mk && bulkAtt_.loading) {
+        bulkAtt_.loading = false;
+        bulkAttDrawCal_();
+      }
+    });
+  }
+
+  function bulkAttDrawCal_() {
+    const parts = bulkAtt_.calMonth.split('-').map(Number);
+    const y = parts[0], m = parts[1];
+    document.getElementById('bulkCalLabel').textContent = y + '年' + m + '月' + (bulkAtt_.loading ? '（読み込み中…）' : '');
+    const grid = document.getElementById('bulkCalGrid');
+    grid.classList.toggle('isLoading', bulkAtt_.loading);
+    grid.setAttribute('aria-busy', String(bulkAtt_.loading));
+    grid.innerHTML = '';
+    BULK_ATT_WEEKDAYS_.forEach(function (w) {
+      const el = document.createElement('div');
+      el.className = 'miniCalWeekday';
+      el.textContent = w;
+      grid.appendChild(el);
+    });
+    const firstWeekday = new Date(y, m - 1, 1).getDay();
+    const daysInMonth = new Date(y, m, 0).getDate();
+    for (let i = 0; i < firstWeekday; i++) {
+      const blank = document.createElement('div');
+      blank.className = 'miniCalDay miniCalBlank';
+      grid.appendChild(blank);
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = y + '-' + pad2(m) + '-' + pad2(d);
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'miniCalDay';
+      cell.dataset.date = dateStr;
+      const dow = new Date(y, m - 1, d).getDay();
+      if (dateStr === TODAY_STR) cell.classList.add('today');
+      if (dow === 0 || holidayName_(dateStr)) cell.classList.add('isRed');
+      const has = !bulkAtt_.loading && bulkAttHasRecord_(dateStr);
+      if (has) cell.classList.add('hasAtt');
+      const picked = bulkAtt_.dates.has(dateStr);
+      if (picked) cell.classList.add('selected');
+      cell.setAttribute('aria-pressed', String(picked));
+      cell.setAttribute('aria-label', m + '月' + d + '日' + BULK_ATT_WEEKDAYS_[dow] + '曜日' + (holidayName_(dateStr) ? '（' + holidayName_(dateStr) + '）' : '') + (has ? '・もう入っています' : ''));
+      cell.textContent = String(d);
+      cell.addEventListener('click', function () { bulkAttToggleDate_(dateStr); });
+      grid.appendChild(cell);
+    }
+    bulkAttUpdateSummary_();
+  }
+
+  function bulkAttToggleDate_(dateStr) {
+    const msg = document.getElementById('bulkCalMsg');
+    msg.hidden = true;
+    if (bulkAtt_.dates.has(dateStr)) bulkAtt_.dates.delete(dateStr);
+    else {
+      if (bulkAtt_.dates.size >= BULK_ATT_MAX_DAYS) {
+        msg.textContent = '一度に選べるのは' + BULK_ATT_MAX_DAYS + '日までです。いくつかに分けて入れてください。';
+        msg.hidden = false;
+        return;
+      }
+      bulkAtt_.dates.add(dateStr);
+    }
+    const btn = document.querySelector('#bulkCalGrid .miniCalDay[data-date="' + dateStr + '"]');
+    if (btn) {
+      btn.classList.toggle('selected', bulkAtt_.dates.has(dateStr));
+      btn.setAttribute('aria-pressed', String(bulkAtt_.dates.has(dateStr)));
+    }
+    bulkAttUpdateSummary_();
+  }
+
+  // 数は画面の目安（本当に飛ばす日はサーバーが決める）
+  function bulkAttCounts_() {
+    const total = bulkAtt_.dates.size;
+    let existing = 0;
+    bulkAtt_.dates.forEach(function (d) { if (bulkAttHasRecord_(d)) existing++; });
+    const skip = bulkAttPolicy_() === 'skip';
+    return { total: total, existing: existing, actual: skip ? total - existing : total };
+  }
+
+  function bulkAttUpdateSummary_() {
+    const c = bulkAttCounts_();
+    document.getElementById('bulkCalCount').textContent = c.total + '日選択中';
+    const saveBtn = document.getElementById('bulkAttSaveBtn');
+    saveBtn.textContent = bulkAtt_.saving ? '保存しています…' : c.total + '日分を入れる';
+    saveBtn.disabled = c.total === 0 || bulkAtt_.saving;
+    document.getElementById('bulkAttCancelBtn').disabled = bulkAtt_.saving;
+    document.getElementById('bulkAttCloseX').disabled = bulkAtt_.saving;
+    ['bulkModeTime', 'bulkModeOff', 'bulkPolicySkip', 'bulkPolicyOverwrite', 'bulkCalClearBtn'].forEach(function (id) {
+      document.getElementById(id).disabled = bulkAtt_.saving;
+    });
+    let text;
+    if (c.total === 0) text = '日にちを選ぶと、ここに入る日数が出ます。';
+    else if (bulkAttPolicy_() === 'skip') {
+      text = c.total + '日分を選びました。' +
+        (c.existing > 0 ? c.existing + '日は入っているので飛ばし、' : '') + '実際に入るのは' + c.actual + '日です。';
+    } else {
+      text = c.total + '日分を選びました。' + (c.existing > 0 ? c.existing + '日は入っている内容を書きかえます。' : '') + '実際に入るのは' + c.actual + '日です。';
+    }
+    document.getElementById('bulkAttConfirm').textContent = text + (c.total > 0 ? '（数は目安です）' : '');
+  }
+
+  function bulkAttBuildRecords_() {
+    const off = bulkAtt_.mode === 'off';
+    return Array.from(bulkAtt_.dates).sort().map(function (d) {
+      return {
+        date: d, employeeName: bulkAtt_.name, dayOff: off,
+        checkIn: off ? '' : bulkAtt_.inRow.getValue(), checkOut: off ? '' : bulkAtt_.outRow.getValue()
+      };
+    });
+  }
+
+  function bulkAttSave_() {
+    if (bulkAtt_.saving || bulkAtt_.dates.size === 0) return;
+    const records = bulkAttBuildRecords_();
+    const mode = bulkAttPolicy_();
+    bulkAtt_.saving = true;
+    bulkAttUpdateSummary_();
+    google.script.run
+      .withSuccessHandler(function (res) { bulkAttOnSaved_(res); })
+      .withFailureHandler(function (err) {
+        // 失敗したら画面は何も変えない（窓は開いたまま、もう一度押せる）
+        bulkAtt_.saving = false;
+        bulkAttUpdateSummary_();
+        showRunError(err);
+      })
+      .saveAttendances(records, mode);
+  }
+
+  // 成功してから、返事の records で画面とキャッシュを直す（単日保存と違い、先には直さない）
+  function bulkAttOnSaved_(res) {
+    const written = (res && Array.isArray(res.records)) ? res.records : [];
+    const skipped = (res && Array.isArray(res.skipped)) ? res.skipped : [];
+    written.forEach(function (rec) { updateAttendanceState_(rec); });
+    bulkAtt_.saving = false;
+    bulkAttClose_();
+    renderCurrentView();
+    const saved = (res && typeof res.saved === 'number') ? res.saved : written.length;
+    let text = saved > 0 ? saved + '日分を入れました' : '入れた日はありませんでした';
+    if (skipped.length > 0) text += '。' + skipped.length + '日は入っていたので飛ばしました';
+    showToast(text);
+  }
+
+  (function bulkAttInit_() {
+    document.getElementById('bulkAttCloseX').addEventListener('click', bulkAttClose_);
+    document.getElementById('bulkAttCancelBtn').addEventListener('click', bulkAttClose_);
+    document.getElementById('bulkAttSaveBtn').addEventListener('click', bulkAttSave_);
+    document.getElementById('bulkCalPrevBtn').addEventListener('click', function () { bulkAttShiftMonth_(-1); });
+    document.getElementById('bulkCalNextBtn').addEventListener('click', function () { bulkAttShiftMonth_(1); });
+    document.getElementById('bulkCalClearBtn').addEventListener('click', function () {
+      bulkAtt_.dates.clear();
+      document.getElementById('bulkCalMsg').hidden = true;
+      bulkAttDrawCal_();
+    });
+    document.getElementById('bulkModeTime').addEventListener('click', function () { bulkAtt_.mode = 'time'; bulkAttApplyMode_(); });
+    document.getElementById('bulkModeOff').addEventListener('click', function () { bulkAtt_.mode = 'off'; bulkAttApplyMode_(); });
+    document.getElementById('bulkPolicySkip').addEventListener('change', bulkAttUpdateSummary_);
+    document.getElementById('bulkPolicyOverwrite').addEventListener('change', bulkAttUpdateSummary_);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && bulkAtt_.open) bulkAttClose_();
+    });
+  })();
 
   function assignLanes(items) {
     const sorted = items.slice().sort(function (a, b) { return timeToMinutes(a.startTime) - timeToMinutes(b.startTime); });
@@ -5965,6 +6390,7 @@
       const heading = block.querySelector('.monthDayHeading');
       if (heading) decorateMonthHeadingHoliday_(heading, block.dataset.date);
     });
+    if (bulkAtt_.open && !bulkAtt_.loading) bulkAttDrawCal_(); // まとめ入力の窓が開いていれば、祝日の赤も追いつかせる
   }
 
   // 表示している日付の年が、覚えている年に無いときだけ getHolidaysForYear を呼ぶ。同じ年は1回だけ（取得中・取得済みを覚える）。
