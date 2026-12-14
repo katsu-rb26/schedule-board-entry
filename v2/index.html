@@ -3240,8 +3240,7 @@
       chip.className = 'groupChip' + (g.name === selected ? ' selected' : '');
       chip.textContent = g.name + (g.name === MY_GROUP_SETTINGS.defaultGroup ? ' ★' : '');
       chip.addEventListener('click', function () {
-        applyGroup(g.name);
-        renderCurrentView();
+        switchGroup_(g.name);
       });
       wrap.appendChild(chip);
     });
@@ -3319,6 +3318,16 @@
       label.classList.toggle('checked', checked);
     });
     document.getElementById('groupSelect').value = groupName;
+  }
+
+  // グループの切替操作（チップ・帯のグループ一覧・ドロワーの選択欄）の共通処理。
+  // 月表示は切替で表示メンバーが変わり、日ごとのブロックの高さも変わる。再描画は同じ月ならスクロール量(px)を
+  // そのまま引き継ぐため、同じpxでも以前より前の日付を指してしまっていた。今日のある月なら、再描画のあとに
+  // 今日を選び直して今日のブロックを一番上へ出す。ほかの月を見ているときは、これまでどおり（位置を引き継ぐ）
+  function switchGroup_(groupName) {
+    if (groupName) applyGroup(groupName);
+    renderCurrentView();
+    if (state.viewMode === 'month' && isTodayMonth_(state.month)) changeSelectedDate_(TODAY_STR);
   }
 
   // ==== オリジナル表示グループの保存（本人専用・最大10件） ====
@@ -3446,8 +3455,7 @@
     });
 
     document.getElementById('groupSelect').addEventListener('change', function (e) {
-      if (e.target.value) applyGroup(e.target.value);
-      renderCurrentView();
+      switchGroup_(e.target.value);
     });
     document.getElementById('saveGroupBtn').addEventListener('click', openGroupSaveModal);
     document.getElementById('groupSaveCancelBtn').addEventListener('click', closeGroupSaveModal);
@@ -4598,8 +4606,7 @@
         (isDefault ? '<span class="groupPanelDefault" title="ログイン時に自動で選ばれるグループ">★</span>' : '');
       // 行の切替は、チップ行（renderGroupChips_）と同じ動作：applyGroupのあと描画を更新する
       row.addEventListener('click', function () {
-        applyGroup(g.name);
-        renderCurrentView();
+        switchGroup_(g.name);
         closeFloatPanel_();
       });
       list.appendChild(row);
