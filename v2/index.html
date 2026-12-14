@@ -901,6 +901,21 @@
       border: 1px solid var(--danger); border-radius: 8px; background: transparent; color: var(--danger);
       font-size: 13px; font-weight: 700;
     }
+    /* 他の人の予定がカレンダーに入らなかったときの「連絡文をコピー」（失敗の帯の中） */
+    .saveFailCopy {
+      display: block; width: 100%; min-height: 44px; margin-top: 8px; padding: 6px 12px;
+      border: 1px solid var(--border-strong); border-radius: 8px; background: var(--accent-light); color: var(--accent-text);
+      font-size: 13px; font-weight: 700; overflow-wrap: anywhere;
+    }
+    /* 本人が未連携・期限切れのときの帯：ヘッダーの下に、通常の並びで出す（他の部品に重ねない） */
+    .calMyBanner {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 12px; padding: 8px 12px;
+      border: 2px solid var(--danger); border-radius: 10px; background: var(--surface); color: var(--text-primary);
+      font-size: 12.5px; line-height: 1.5;
+    }
+    .calMyBanner[hidden] { display: none; }
+    .calMyBanner span { flex: 1 1 200px; }
+    .calMyBanner button { min-height: 44px; font-size: 13px; }
     /* カレンダー反映の帯：保存の帯の下に重ねて出す（押せない）。補足の文は折り返す */
     .calQueueBar {
       position: fixed; top: 12px; right: 12px; z-index: 150; width: max-content; max-width: min(300px, calc(100vw - 24px));
@@ -1421,6 +1436,13 @@
       <div class="saveQueueBar" id="saveQueueBar" role="status" aria-live="polite" hidden></div>
       <div class="calQueueBar" id="calQueueBar" role="status" aria-live="polite" hidden></div>
     </div>
+  </div>
+
+  <!-- 本人のGoogleカレンダーが未連携・期限切れのときの帯（社員マスタに載っている人だけ） -->
+  <div class="calMyBanner" id="calMyBanner" role="status" hidden>
+    <span id="calMyBannerText"></span>
+    <button type="button" class="primary" id="calMyBannerLinkBtn"></button>
+    <button type="button" id="calMyBannerCloseBtn">閉じる</button>
   </div>
 
   <!-- 縮んだヘッダーの帯から開くパネル（position:fixed。位置はJSでボタンの真下に合わせる）。
@@ -1945,11 +1967,78 @@
     try { return window.localStorage.getItem(SB_SESSION_STORAGE_KEY); } catch (e) { return sbMemorySessionToken; }
   }
   function sbSaveSessionToken_(token) {
+    sbFastCacheLocked_ = false; // 新しくログインした：前回のデータの保存を再開できる
     try { window.localStorage.setItem(SB_SESSION_STORAGE_KEY, token); } catch (e) { sbMemorySessionToken = token; }
   }
   function sbClearSessionToken_() {
     try { window.localStorage.removeItem(SB_SESSION_STORAGE_KEY); } catch (e) {}
     sbMemorySessionToken = null;
+    sbFastCacheLocked_ = true;
+    sbFastCacheClear_(); // 入場証が無効・ログアウトのときは、端末に残した前回のデータも消す
+  }
+
+  // ==== 起動ファストパス：前回の初期データ・月データを端末（localStorage）に残し、次の起動ではまずそれを即表示する ====
+  // 流れ：①保存済みの入場証＋前回のデータがあれば、通信を待たずに画面を出す
+  //       ②裏で whoami・getInitData・getDataVersion を同時に送り、入場証が無効ならログイン画面へ、
+  //         初期データが変わっていれば差し替え、月データは「前回取得したときの版番号」と今の版番号が違うときだけ取り直す
+  // 保存するのは、サーバーの応答そのもの（初期データ・月の予定・出退勤・日別メモ）と版番号だけ。入場証は別のキー。
+  // 使えない・古い・壊れているときは、これまでどおりの起動（whoami→getInitData→月データ）に戻る
+  const SB_FAST_CACHE_KEY = 'sbFastCache';
+  const SB_FAST_CACHE_VERSION = 1;
+  const SB_FAST_CACHE_MAX_AGE_MS = 7 * 24 * 3600 * 1000; // これより古い保存は使わない（入場証の30日より短く）
+  const SB_FAST_CACHE_MAX_BYTES = 1500000;               // これを超えるときは、表示中以外の月を落として保存する
+  let sbFastCacheTimer_ = null;
+  let sbFastBootCache_ = null; // 起動時に読めた保存（ファストパスで起動するときだけ入る）
+  let sbBootDone_ = false;     // 最初の画面が出たあと true。先読み・お知らせ・カレンダー確認はこの後に回す
+
+  // 入場証が無効になった（またはログアウトした）あと、まだ届いていない裏の応答が、消したはずの保存を書き戻さないようにする。
+  // 新しくログインして入場証を保存したときに解除する
+  let sbFastCacheLocked_ = false;
+  function sbFastCacheClear_() {
+    if (sbFastCacheTimer_) { clearTimeout(sbFastCacheTimer_); sbFastCacheTimer_ = null; }
+    try { window.localStorage.removeItem(SB_FAST_CACHE_KEY); } catch (e) { /* 使えないなら何もしない */ }
+  }
+  function sbFastCacheRead_() {
+    try {
+      const c = JSON.parse(window.localStorage.getItem(SB_FAST_CACHE_KEY));
+      if (!c || c.v !== SB_FAST_CACHE_VERSION || !c.init || typeof c.init.employeesJson !== 'string') return null;
+      if (!(Date.now() - c.savedAt < SB_FAST_CACHE_MAX_AGE_MS) || c.savedAt > Date.now() + 3600000) return null; // 期限切れ・時計が不自然
+      if (!c.months || typeof c.months !== 'object') c.months = {};
+      return c;
+    } catch (e) { return null; }
+  }
+  function sbFastCacheWrite_(c) {
+    if (sbFastCacheLocked_) return;
+    try {
+      let s = JSON.stringify(c);
+      if (s.length > SB_FAST_CACHE_MAX_BYTES) { c.months = {}; s = JSON.stringify(c); }
+      window.localStorage.setItem(SB_FAST_CACHE_KEY, s);
+    } catch (e) { /* 容量不足・使えない：保存できないだけ。次回はこれまでどおり起動する */ }
+  }
+  // 初期データ（getInitDataの応答）を保存する。月データは今の保存を引き継ぐ
+  function sbFastCacheSaveInit_(data) {
+    const old = sbFastCacheRead_();
+    sbFastCacheWrite_({ v: SB_FAST_CACHE_VERSION, savedAt: Date.now(), role: CURRENT_ROLE || '', init: data, months: (old && old.months) || {} });
+  }
+  // 月データ：取得のたびに、少しまとめてから（0.5秒）保存する。今日の前後1か月だけ
+  function sbFastCacheScheduleMonths_() {
+    if (sbFastCacheTimer_) return;
+    sbFastCacheTimer_ = setTimeout(function () {
+      sbFastCacheTimer_ = null;
+      const base = sbFastCacheRead_();
+      if (!base || !CURRENT_EMAIL || base.init.userEmail !== CURRENT_EMAIL) return; // 初期データが保存されていない（ログアウト後など）なら作らない
+      const keep = {};
+      [shiftMonthKey_(TODAY_STR.slice(0, 7), -1), TODAY_STR.slice(0, 7), shiftMonthKey_(TODAY_STR.slice(0, 7), 1)].forEach(function (mk) {
+        const e = monthCache.get(mk);
+        if (e) keep[mk] = { schedules: e.schedules, attendance: e.attendance, notes: e.notes, ver: e.ver || null };
+      });
+      base.months = keep;
+      base.savedAt = Date.now();
+      sbFastCacheWrite_(base);
+    }, 500);
+  }
+  function sbFastVerOf_(v) {
+    return v && typeof v.schedule === 'number' && typeof v.attendance === 'number' ? { schedule: v.schedule, attendance: v.attendance } : null;
   }
 
   // ==== v2追加：SB-Serverとの通信（text/plain POST）・google.script.run互換shim ====
@@ -2279,7 +2368,8 @@
   }
 
   // 旧テンプレート変数と同じ名前・同じ形の値を、getInitData()の応答から設定する
-  function sbApplyInitData_(data) {
+  // keepViewがtrueのときは、いま見ている日・月は変えない（起動後に裏で最新の初期データへ差し替えるとき）
+  function sbApplyInitData_(data, keepView) {
     EMPLOYEES = JSON.parse(data.employeesJson);
     DEPARTMENTS = JSON.parse(data.departmentsJson);
     GROUPS = JSON.parse(data.groupsJson);
@@ -2311,8 +2401,131 @@
     document.getElementById('openMasterBtn').hidden = !IS_MASTER_ADMIN;
     // stateはスクリプト読み込み時（TODAY_STRがまだ空文字列の時点）に生成されるため、
     // ここで改めてdate・monthに実際の値を入れ直す（単純代入のため、上の再代入では反映されない）
+    if (keepView) return;
     state.date = TODAY_STR;
     state.month = TODAY_STR.slice(0, 7);
+  }
+
+  // 最初の画面が出たあとに、裏で回すもの：カレンダー連携の状態・お知らせ・カレンダー反映の残り・前後の月の先読み。
+  // （最初の画面を出すための通信と取り合わないよう、この後に回す）
+  function sbRunAfterFirstScreen_() {
+    sbBootDone_ = true;
+    setTimeout(function () {
+      refreshCalendarLinkStatus_(true);
+      noticeFetchList_();
+      calQueueCheck_(true); // 前回の反映の残りがあれば、続きを処理する
+      prefetchNeighborMonths_(state.viewMode === 'day' ? state.date.slice(0, 7) : state.month);
+    }, 0);
+  }
+
+  // ---- ファストパス起動（保存済みの入場証＋前回のデータがあるとき） ----
+  // スクリプトの最後（state・monthCacheなどの定義が済んだあと）から呼ぶ。通信を待たずに前回のデータで画面を出し、
+  // 裏の確認（入場証・初期データ・版番号）の結果で、必要なときだけ差し替える
+  function sbFastBoot_(cache) {
+    const gen = sbBeginLoginAttempt_(); // 前回の月が無い場合の取得に備え、10秒/40秒の経過表示は従来どおり働かせる
+    try {
+      const data = Object.assign({}, cache.init, { todayStr: sbBrowserTodayStr_() }); // 前回の日付は使わない
+      CURRENT_ROLE = cache.role || '';
+      sbApplyInitData_(data);
+      // 前回の月データを入れる。版番号が確認できるまでは「新しい」扱いにして、すぐの取り直しはしない
+      Object.keys(cache.months || {}).forEach(function (mk) {
+        const m = cache.months[mk];
+        if (!m || !Array.isArray(m.schedules) || !Array.isArray(m.attendance)) return;
+        monthCache.set(mk, { schedules: m.schedules, attendance: m.attendance, notes: m.notes || null, ver: sbFastVerOf_(m.ver), fetchedAt: Date.now() });
+      });
+      // 裏の確認は、画面を描く前に送り出す（描画と通信を重ねるため）。応答の処理は描画のあとになる
+      sbFastRevalidate_(cache);
+      sbSetBootPhaseText_('予定を読み込んでいます…');
+      init(function () {
+        if (!sbEndLoginAttempt_(gen)) return;
+        document.getElementById('bootLoadingScreen').hidden = true;
+        document.getElementById('loginScreen').hidden = true;
+        sbRunAfterFirstScreen_();
+      });
+    } catch (e) {
+      // 保存の中身が想定外だった：保存を捨てて、最初から（通常の起動で）やり直す
+      console.error('fast boot failed', e);
+      sbFastCacheClear_();
+      location.reload();
+    }
+  }
+
+  // 裏の確認：whoami（入場証）・getInitData（初期データ）・getDataVersion（月データの版番号）を同時に送る
+  function sbFastRevalidate_(cache) {
+    const token = sbGetSessionToken_();
+    sbFetch_({ action: 'whoami', sessionToken: token }).then(function (res) {
+      if (res && res.ok) {
+        const mismatch = res.email && cache.init.userEmail && String(res.email).toLowerCase() !== String(cache.init.userEmail).toLowerCase();
+        if (mismatch) { sbClearSessionToken_(); location.reload(); return; } // 別の人の保存：使わない
+        if ((res.role || '') !== CURRENT_ROLE) { CURRENT_ROLE = res.role || ''; refreshCalendarLinkStatus_(true); }
+        return;
+      }
+      const code = res && res.errorCode;
+      if (code === 'TOKEN_INVALID' || code === 'TOKEN_EXPIRED' || code === 'NOT_ALLOWED') {
+        sbClearSessionToken_();
+        location.reload(); // ログイン画面から始め直す（二重の初期化を避けるため）
+      }
+      // それ以外（混み合い・サーバーの不調）は、前回のデータのまま続ける。次の確認で分かる
+    }, function () { /* 通信できない（機内モード等）：前回のデータのまま使える */ });
+
+    sbCall_('getInitData', [], function (fresh) {
+      const a = Object.assign({}, cache.init, { todayStr: '' }), b = Object.assign({}, fresh, { todayStr: '' });
+      cache.init = fresh;
+      sbFastCacheSaveInit_(fresh);
+      if (JSON.stringify(a) === JSON.stringify(b)) return; // 変わっていない
+      sbFastApplyFreshInit_(fresh, 0);
+    }, function () { /* 取れなかった：前回のデータのまま */ });
+
+    syncBaseline_(sbFastReconcileMonths_, function (err) {
+      // サーバーが版番号に未対応：確認できないので、前回の月データは「古い」扱いにして取り直す
+      if (err && err.errorCode === 'BAD_REQUEST') sbFastReconcileMonths_(null);
+    });
+  }
+
+  // 初期データが変わっていたとき：画面の見ている日・月は変えずに差し替える。モーダルが開いている間は、閉じるまで待つ（最大10回）
+  function sbFastApplyFreshInit_(fresh, tries) {
+    if (!canRefreshOrderNow_()) {
+      if (tries < 10) setTimeout(function () { sbFastApplyFreshInit_(fresh, tries + 1); }, 2000);
+      return;
+    }
+    try {
+      sbApplyInitData_(fresh, true);
+      const checked = new Set(state.checkedEmployees);
+      populateGroupSelect();
+      populateEmployeeList();
+      document.querySelectorAll('#employeeList input[type=checkbox]').forEach(function (cb) {
+        const on = checked.has(cb.getAttribute('data-name'));
+        cb.checked = on;
+        if (cb.parentNode) cb.parentNode.classList.toggle('checked', on);
+      });
+      populateEmployeeSelect();
+      renderCurrentView();
+    } catch (e) { console.error('apply fresh init failed', e); }
+  }
+
+  // 版番号（schedule・attendance）が、月データを取ったときと同じなら、そのまま使う。違う月は取り直す
+  // （見ている月はすぐ取り直して静かに描き直し、ほかの月は「古い」扱いにして、開いたときに即表示＋裏で取り直す）
+  function sbFastReconcileMonths_(versions) {
+    const v = sbFastVerOf_(versions);
+    const curKey = state.viewMode === 'day' ? state.date.slice(0, 7) : state.month;
+    let curStale = monthCache.has(curKey); // 見ている月が無いときは、起動の取得がすでに走っている
+    monthCache.forEach(function (entry, mk) {
+      const same = !!v && !!entry.ver && entry.ver.schedule === v.schedule && entry.ver.attendance === v.attendance;
+      if (same) { entry.fetchedAt = Date.now(); if (mk === curKey) curStale = false; }
+      else if (mk !== curKey) entry.fetchedAt = 0;
+    });
+    if (!curStale) return;
+    fetchMonth_(curKey, true, true).then(function () {
+      const nowKey = state.viewMode === 'day' ? state.date.slice(0, 7) : state.month;
+      if (nowKey !== curKey) return; // 待っている間に別の月へ移動した
+      if (!canSyncNow_()) { syncDirty_.schedule = true; return; } // モーダル等：閉じたあとの確認で取り直す
+      const scrollers = ['ganttScroll', 'monthScroll', 'summaryView'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+      const tops = scrollers.map(function (el) { return el.scrollTop; });
+      const pageY = window.scrollY;
+      if (state.viewMode === 'day') loadSchedules(); else loadMonthSchedules();
+      scrollers.forEach(function (el, i) { el.scrollTop = tops[i]; });
+      if (window.scrollY !== pageY) window.scrollTo(0, pageY);
+    }, function () { /* 失敗は表示しない（前回のデータのまま。次の確認で取り直す） */ });
   }
 
   // getInitData取得→(アプリ初期化)→初回の予定・出退勤取得まで進める。
@@ -2321,16 +2534,15 @@
     sbCall_('getInitData', [], function (data) {
       if (!sbIsLoginGenCurrent_(gen)) return;
       sbApplyInitData_(data);
+      sbFastCacheSaveInit_(data); // 次の起動で、まず前回のデータを即表示するための保存
       syncBaseline_();
-      refreshCalendarLinkStatus_(true);
       sbSetBootPhaseText_('予定を読み込んでいます…');
       init(function () {
         // 初回の予定・出退勤取得が完了した（成功・失敗どちらでも）時点で、進行中の表示を消す
         if (!sbEndLoginAttempt_(gen)) return;
         document.getElementById('bootLoadingScreen').hidden = true;
         document.getElementById('loginScreen').hidden = true;
-        noticeFetchList_();
-        calQueueCheck_(true); // 前回の反映の残りがあれば、続きを処理する
+        sbRunAfterFirstScreen_();
       });
     }, function () {
       if (!sbIsLoginGenCurrent_(gen)) return;
@@ -2350,6 +2562,7 @@
       .then(function (res) {
         if (!sbIsLoginGenCurrent_(gen)) return; // 40秒タイムアウト後の遅延応答は無視する
         if (res && res.ok) {
+          sbFastCacheClear_(); // 前の人のデータが残らないように。この後の getInitData で、この人の分を保存し直す
           sbSaveSessionToken_(res.sessionToken);
           CURRENT_ROLE = res.role || '';
           sbSetBootPhaseText_('メンバーと設定を読み込んでいます…');
@@ -2400,6 +2613,10 @@
   (function sbBoot_() {
     const token = sbGetSessionToken_();
     if (!token) { sbShowLoginScreen_(); return; }
+    // 前回のデータが残っていれば、通信を待たずに画面を出す（スクリプトの最後で sbFastBoot_ を呼ぶ）。
+    // 無い・古い・壊れている・入場証が無いときは、これまでどおり whoami → getInitData
+    sbFastBootCache_ = sbFastCacheRead_();
+    if (sbFastBootCache_) return;
     const gen = sbBeginLoginAttempt_();
     sbSetBootPhaseText_('本人を確認しています…');
     sbFetch_({ action: 'whoami', sessionToken: token })
@@ -2504,6 +2721,21 @@
     btn.textContent = view.button;
     btn.className = 'calendarLinkBtn' + (view.primary ? ' primary' : '');
     updateCalendarSyncVisibility(); // 連携状態が変わったら、予定の登録画面のチェック欄も出し分け直す
+    renderMyCalendarBanner_();
+  }
+
+  // 本人が未連携・期限切れのときの帯。「閉じる」を押したら、画面を開き直すまで出さない
+  let calMyBannerClosed_ = false;
+  function renderMyCalendarBanner_() {
+    const s = calendarLinkStatus_;
+    const expired = !!s && s.linked && s.expired;
+    const show = !calMyBannerClosed_ && CURRENT_ROLE === 'member' && !!s && (!s.linked || expired);
+    document.getElementById('calMyBanner').hidden = !show;
+    if (!show) return;
+    document.getElementById('calMyBannerText').textContent = expired
+      ? 'Googleカレンダー連携の期限が切れています。もう一度連携するまで、あなたの予定はカレンダーに反映されません。'
+      : 'Googleカレンダーと連携していません。あなたの予定はカレンダーに入りません。';
+    document.getElementById('calMyBannerLinkBtn').textContent = expired ? 'もう一度連携する' : '連携する';
   }
 
   // 「連携する」「もう一度連携する」：まず確認を出す（いきなりGoogleへは移動しない）
@@ -2728,6 +2960,9 @@
   function fetchMonth_(monthKey, silent, noPrefetch) {
     if (pendingMonthFetches.has(monthKey)) return pendingMonthFetches.get(monthKey);
     const startGen = monthWriteGen_;
+    // 取得を始めた時点で確認できていた版番号（これ以降の変更は含まれているかもしれないが、少なくともこの番号以上）。
+    // 次の起動で「今の版番号と同じなら、この月はそのまま使える」の判断に使う（不明なら null＝次の起動では取り直す）
+    const verAtStart = sbFastVerOf_(syncSeen_);
     const p = Promise.all([
       runServer_('getSchedulesForMonth', monthKey),
       runServer_('getAttendanceForMonth', monthKey),
@@ -2749,10 +2984,12 @@
       // 日別メモ：取れなかったときは、前に取れていた内容を残す（無ければnull＝未取得）
       const prevEntry = monthCache.get(monthKey);
       const notes = results[2] !== null ? results[2] : ((prevEntry && prevEntry.notes) || null);
-      const entry = { schedules: results[0] || [], attendance: results[1] || [], notes: notes, fetchedAt: Date.now() };
+      const entry = { schedules: results[0] || [], attendance: results[1] || [], notes: notes, ver: verAtStart, fetchedAt: Date.now() };
       monthCache.set(monthKey, entry);
       staleMonthKeys_.delete(monthKey);
-      if (!noPrefetch) prefetchNeighborMonths_(monthKey);
+      sbFastCacheScheduleMonths_();
+      // 先読みは、最初の画面が出てから（それまでは、最初の画面のための通信を優先する）
+      if (!noPrefetch && sbBootDone_) prefetchNeighborMonths_(monthKey);
       return entry;
     }, function (err) {
       pendingMonthFetches.delete(monthKey);
@@ -3361,6 +3598,11 @@
       beginCalendarLink_();
     });
     document.getElementById('calendarLinkCancelBtn').addEventListener('click', closeCalendarLinkDialog_);
+    document.getElementById('calMyBannerLinkBtn').addEventListener('click', openCalendarLinkDialog_);
+    document.getElementById('calMyBannerCloseBtn').addEventListener('click', function () {
+      calMyBannerClosed_ = true;
+      renderMyCalendarBanner_();
+    });
     wireModalClose_('calendarLinkOverlay', 'calendarLinkModalCloseX', closeCalendarLinkDialog_);
 
     document.getElementById('openMasterBtn').addEventListener('click', openMasterModal);
@@ -4112,7 +4354,8 @@
   }
 
   // ログイン直後：初期データ取得の直後に、その時点の番号を基準として覚える（比べない）
-  function syncBaseline_() {
+  // onVersions／onFail（任意）：その最初の確認の結果（版番号・失敗）を、起動ファストパスが使う
+  function syncBaseline_(onVersions, onFail) {
     syncSeen_ = null;
     SYNC_KINDS_.forEach(function (kind) { syncDirty_[kind] = false; syncOwnBumps_[kind].clear(); });
     syncSupported_ = true;
@@ -4123,8 +4366,12 @@
         syncApplyServerInfo_(data);
         syncAdopt_(data && data.versions, false);
         scheduleSyncPoll_();
+        if (onVersions) onVersions(data && data.versions);
       })
-      .withFailureHandler(syncOnFailure_)
+      .withFailureHandler(function (err) {
+        syncOnFailure_(err);
+        if (onFail) onFail(err);
+      })
       .getDataVersion();
   }
 
@@ -6257,7 +6504,8 @@
   }
 
   // 失敗の帯：赤系の枠。自分で「閉じる」を押すまで残る。複数あるときは縦に並ぶ
-  function showSaveFailCard_(title, lines) {
+  // copies（任意）：[{ label, text }]。押すと text をコピーするボタンを付ける
+  function showSaveFailCard_(title, lines, copies) {
     const stack = document.getElementById('saveFailStack');
     const card = document.createElement('div');
     card.className = 'saveFailCard';
@@ -6272,6 +6520,14 @@
       l.className = 'saveFailLine';
       l.textContent = line;
       card.appendChild(l);
+    });
+    (copies || []).forEach(function (c) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'saveFailCopy';
+      btn.textContent = c.label;
+      btn.addEventListener('click', function () { copyText_(c.text); });
+      card.appendChild(btn);
     });
     const close = document.createElement('button');
     close.type = 'button';
@@ -6313,6 +6569,101 @@
     if (notice === texts.expired) lines.push('連携の期限が切れています。メニューから再連携してください。');
     showSaveFailCard_(isDelete ? 'Googleカレンダーから消せませんでした' : 'Googleカレンダーに入りませんでした', lines);
     return true;
+  }
+
+  // ==== 他の人の予定が、持ち主のカレンダーに入らないとき（未連携・期限切れ・メール未登録）を登録者に知らせる ====
+  const CAL_SKIP_REASONS_ = {
+    skipped_unlinked: 'Googleカレンダーと連携していません',
+    skipped_expired: 'Googleカレンダー連携の期限が切れています',
+    skipped_no_owner: '社員マスタにメールが登録されていません'
+  };
+
+  // クリップボードへコピーする。使えない端末では、隠した入力欄を選んでコピーする
+  function copyText_(text) {
+    const done = function () { showToast('連絡文をコピーしました'); };
+    const fallback = function () {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      area.remove();
+      if (ok) done();
+      else showToast('コピーできませんでした');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+
+  // 連絡文の1行：「12/14(月) 10:00〜11:00 予定名」
+  function calContactLine_(s) {
+    const p = String(s.date || '').split('-').map(Number);
+    const day = p.length === 3
+      ? p[1] + '/' + p[2] + '(' + '日月火水木金土'.charAt(new Date(p[0], p[1] - 1, p[2]).getDay()) + ')'
+      : String(s.date || '');
+    const time = s.allDay ? '終日' : (s.startTime && s.endTime ? s.startTime + '〜' + s.endTime : '');
+    return [day, time, s.content || '(内容未入力)'].filter(Boolean).join(' ');
+  }
+
+  function calContactText_(name, result, list) {
+    const how = result === 'skipped_expired'
+      ? '連携の期限が切れているため、Googleカレンダーには入っていません。Schedule Board のメニュー（☰）の「もう一度連携する」から再連携してください。'
+      : 'Googleカレンダーと連携していないため、Googleカレンダーには入っていません。Schedule Board のメニュー（☰）の「Googleカレンダー連携」から連携できます。';
+    return [name + 'さん', 'Schedule Board に次の予定を入れました。']
+      .concat(list.map(calContactLine_))
+      .concat([how, 'この予定は、連携しただけではカレンダーに入りません。連携後に予定を開いて保存し直してください。'])
+      .join('\n');
+  }
+
+  // 同じ持ち主の知らせは1日1回まで。この端末に「持ち主の名前 → 知らせた日」を覚える
+  // （予定は持ち主を名前で持つので、名前で区別する。localStorageが使えないときは画面の中だけで覚える）
+  const CAL_SKIP_SEEN_KEY_ = 'sb_cal_skip_seen';
+  let calSkipSeenMemory_ = {};
+  function calSkipSeenLoad_() {
+    let saved = {};
+    try { saved = JSON.parse(window.localStorage.getItem(CAL_SKIP_SEEN_KEY_) || '{}'); } catch (e) { /* 読めないだけ */ }
+    return Object.assign({}, saved, calSkipSeenMemory_);
+  }
+  // names を today に知らせたことにする。前の日の記録は捨てる
+  function calSkipSeenSave_(names, today) {
+    const seen = calSkipSeenLoad_();
+    names.forEach(function (n) { seen[n] = today; });
+    const kept = {};
+    Object.keys(seen).forEach(function (n) { if (seen[n] === today) kept[n] = today; });
+    calSkipSeenMemory_ = kept;
+    try { window.localStorage.setItem(CAL_SKIP_SEEN_KEY_, JSON.stringify(kept)); } catch (e) { /* 画面の中だけで覚える */ }
+  }
+
+  // 保存の返事（予定の配列）から、他の人の予定で入らなかったものを、1枚の帯にまとめて知らせる。
+  // 自分の予定は対象外（上の帯と calendarNoticeFor_ が担う）。持ち主がカレンダー反映を外している予定も対象外
+  function showOtherOwnerCalendarSkips_(results) {
+    const groups = new Map();
+    const seen = calSkipSeenLoad_();
+    const now = new Date();
+    const today = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate(); // 端末の日付
+    (results || []).forEach(function (r) {
+      const res = r && r.calendar && r.calendar.result;
+      if (!res || !CAL_SKIP_REASONS_.hasOwnProperty(res)) return;
+      if (!r.employeeName || isSelfEmployee_(r.employeeName) || r.calendarSync === false) return;
+      if (seen[r.employeeName] === today) return; // 今日はもう知らせた
+      const key = res + '|' + r.employeeName;
+      if (!groups.has(key)) groups.set(key, { name: r.employeeName, result: res, list: [] });
+      groups.get(key).list.push(r);
+    });
+    if (!groups.size) return;
+    const lines = ['予定はスケジュール表に保存されています'];
+    const copies = [];
+    groups.forEach(function (g) {
+      lines.push(g.name + '：' + CAL_SKIP_REASONS_[g.result] + '（' + g.list.length + '件）');
+      if (g.result === 'skipped_no_owner') return; // 連携の案内ができないため、連絡文は付けない
+      copies.push({ label: '連絡文をコピー（' + g.name + '）', text: calContactText_(g.name, g.result, g.list) });
+    });
+    showSaveFailCard_('Googleカレンダーには入っていません', lines, copies);
+    calSkipSeenSave_(Array.from(groups.values(), function (g) { return g.name; }), today);
   }
 
   // ==== 祝日（表示だけ。シートには保存せず、押しても何も起きない） ====
@@ -6558,7 +6909,10 @@
         ? 'その人のカレンダーの連携が切れています。その人に再連携を伝えてください。'
         : '連携の期限が切れています。メニューから再連携してください。');
     }
-    showSaveFailCard_('Googleカレンダーに入りませんでした', lines);
+    const copies = failCode === 'CALENDAR_EXPIRED' && otherOwner
+      ? [{ label: '連絡文をコピー（' + found.employeeName + '）', text: calContactText_(found.employeeName, 'skipped_expired', [found]) }]
+      : [];
+    showSaveFailCard_('Googleカレンダーに入りませんでした', lines, copies);
   }
 
   // 保存の返事（予定の配列）から pending を数える。待ちに戻った予定は、失敗の帯を出したことを忘れる
@@ -6568,7 +6922,7 @@
       const res = r && r.calendar && r.calendar.result;
       if (res !== 'pending' || !r.id) return;
       calQ_.pendingIds.add(r.id);
-      calQ_.issued.set(r.id, { state: 'pending', info: { content: r.content, date: r.date, employeeName: r.employeeName } });
+      calQ_.issued.set(r.id, { state: 'pending', info: { content: r.content, date: r.date, employeeName: r.employeeName, allDay: r.allDay, startTime: r.startTime, endTime: r.endTime } });
       calFailForget_(r.id);
       calQ_.mine.delete(r.id);
       added = true;
@@ -6778,6 +7132,7 @@
           runBatch(function (results) {
             try {
               releaseSchedulePending_(tempIds);
+              showOtherOwnerCalendarSkips_(results);
               const calendarShown = showCalendarFailure_(results.map(function (r, i) { return Object.assign({ content: base.content, date: combos[i] && combos[i].date }, r); }), false);
               if (calendarShown) { /* 失敗の帯で知らせる */ }
               else if (isMulti && isMultiDate) {
@@ -6835,6 +7190,7 @@
               mergeScheduleIntoState_(result);
               calQueueRegister_([result]);
               showCalendarFailure_([result], false);
+              showOtherOwnerCalendarSkips_([result]);
             } finally { finish(); }
           })
           .withFailureHandler(function (err) {
@@ -7908,6 +8264,8 @@
 
   // init()は、ログインの確認・getInitData取得が完了した後にsbLoadInitDataAndStart_()から呼ぶ
   // （上部のsbBoot_()を参照。ここでは呼ばない）
+  // ただし、前回のデータが残っているときの起動（ファストパス）だけは、全部の定義が済んだここから始める
+  if (sbFastBootCache_) sbFastBoot_(sbFastBootCache_);
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="sbInitGoogleButton_()"></script>
 </body>
