@@ -1619,7 +1619,7 @@
       </div>
       <div class="formRow">
         <label>内容</label>
-        <textarea id="fContent" rows="3" placeholder="予定の内容を入力"></textarea>
+        <textarea id="fContent" rows="3" placeholder="予定の内容を入力（Enterで改行。バーにも改行どおり表示されます）"></textarea>
       </div>
       <div class="formRow">
         <label>色</label>
@@ -6113,7 +6113,8 @@
   // CSS側を変更したらここも合わせること。終日チップの幅計測（measureAllDayWidth_）にも使う
   const SCHEDULE_BLOCK_FONT = '11.5px "Zen Maru Gothic", "Noto Sans JP", "Hiragino Kaku Gothic ProN", sans-serif';
   const SCHEDULE_BLOCK_LINE_HEIGHT = 15;
-  const SCHEDULE_BLOCK_PAD_X = 14; // 左右padding(6px*2)＋border(1px*2)
+  const SCHEDULE_BLOCK_PAD_Y = 6; // 上下padding(2px*2)＋border(1px*2)。*{box-sizing:border-box}のため高さに足す
+  const SCHEDULE_BLOCK_PAD_X = 14;// 左右padding(6px*2)＋border(1px*2)
   const SCHEDULE_BLOCK_MIN_WIDTH = 24;
   const SCHEDULE_BLOCK_GAP_PX = 4; // はみ出し時、次の予定との間に残す隙間
 
@@ -6164,11 +6165,14 @@
   //    折り返し、メンバー行の高さ相当（maxHeightPx）を超えたら最後の行を「…」で省略する
   function layoutScheduleBlockText_(content, timeWidthPx, maxExtendWidthPx, maxHeightPx) {
     const ctx = scheduleTextCtx_();
-    // バー上の表示用にだけ、改行（\r\n・\n・\r）を半角スペース1つにして1段落として扱う（保存データ・ツールチップ・編集画面の
-    // 元の文字列は変えない）。改行が残ると行数が増えて「収まらない」判定になり、短い予定名でも
-    // 折返し分岐で幅が右端（maxExtendWidthPx）まで広がり、薄い色のラインが際限なく伸びていた
-    const paragraphs = [(content || '').replace(/\r\n|\r|\n/g, ' ')];
-    const maxLines = Math.max(1, Math.floor(maxHeightPx / SCHEDULE_BLOCK_LINE_HEIGHT));
+    // 入力した改行は表示にも反映する（1段落＝1行以上。幅に収まらなければ段落ごとに折り返す）。
+    // ただし改行で増えた行数がバーの高さ（maxLines）に収まらない（混み合った行など）ときは、
+    // 従来どおり改行を半角スペース1つにして1段落として扱う（行が増えて「収まらない」判定になり、
+    // 短い予定名でも薄いラインが右端まで伸びるのを防ぐ）。保存データ・ツールチップは変えない。
+    // maxLinesは上下padding・枠線（SCHEDULE_BLOCK_PAD_Y）を除いた文字領域で数える
+    const maxLines = Math.max(1, Math.floor((maxHeightPx - SCHEDULE_BLOCK_PAD_Y) / SCHEDULE_BLOCK_LINE_HEIGHT));
+    let paragraphs = (content || '').replace(/\r\n|\r/g, '\n').replace(/\n+$/, '').split('\n');
+    if (paragraphs.length > maxLines) paragraphs = [paragraphs.join(' ')];
 
     const rawWidths = paragraphs.map(function (p) { return ctx.measureText(p).width; });
     const maxRawWidth = Math.max.apply(null, rawWidths);
@@ -6227,7 +6231,7 @@
     block.style.left = leftPx + 'px';
     // はみ出す場合も、バー本体（濃い色・タップ対象）は予定の時間の幅のまま。はみ出した文字は別要素で重ねる
     block.style.width = (layout.overflow ? timeWidthPx : layout.width) + 'px';
-    block.style.height = Math.min(maxHeightPx, Math.max(MIN_LANE_HEIGHT - 2, layout.lines.length * SCHEDULE_BLOCK_LINE_HEIGHT)) + 'px';
+    block.style.height = Math.min(maxHeightPx, Math.max(MIN_LANE_HEIGHT - 2, layout.lines.length * SCHEDULE_BLOCK_LINE_HEIGHT + SCHEDULE_BLOCK_PAD_Y)) + 'px';
 
     const customColor = s.color && SCHEDULE_COLOR_HEX[s.color];
     const baseColor = customColor || EMP_COLORS[colorIdx % EMP_COLORS.length];
